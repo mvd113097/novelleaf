@@ -1,12 +1,14 @@
 import { useSyncExternalStore } from "react";
+import { useRouterState } from "@tanstack/react-router";
 import { Check, LoaderCircle, Sparkles, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { cancelTranslationJob, dismissTranslationJob, getTranslationJobSnapshot, isTranslationJobRunning, subscribeTranslationJob } from "@/lib/translation-jobs";
 
 export function TranslationJobBanner() {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const job = useSyncExternalStore(subscribeTranslationJob, getTranslationJobSnapshot, getTranslationJobSnapshot);
-  if (!job) return null;
+  if (!job || pathname === "/unlock") return null;
 
   const active = isTranslationJobRunning();
   const percentage = job.total ? Math.round((job.done / job.total) * 100) : 0;

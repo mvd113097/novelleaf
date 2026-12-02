@@ -1,11 +1,11 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { ArrowLeft, CheckCircle2, Download, FileText, Languages, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { ArrowLeft, CheckCircle2, Download, FileText, Languages, Loader2, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Switch } from "@/components/ui/switch";
-import { bookTitle, deleteBook, getBook, getChapter, getTranslateSettings, importBook, isCached, saveBook, translateChapters, type Book, type Chapter } from "@/lib/novel";
+import { bookTitle, deleteBook, getBook, getChapter, getChapterTranslationStatus, getTranslateSettings, importBook, isCached, saveBook, translateChapters, type Book, type Chapter } from "@/lib/novel";
 import { AutoTranslateSwitch, TranslateSettings, useTranslateSettings } from "@/components/TranslateSettings";
 import { translationEngineLabel } from "@/lib/translation-utils";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -13,6 +13,7 @@ import { buildEpub, buildTxt, downloadBlob } from "@/lib/export";
 import { DOWNLOAD_CONCURRENCY, runPool } from "@/lib/download-pool";
 import { requireSiteAccess } from "@/lib/gate-loader";
 import { LockSite } from "@/components/LockSite";
+import { getTranslationJobSnapshot, startTranslationJob, subscribeTranslationJob } from "@/lib/translation-jobs";
 
 export const Route = createFileRoute("/book/$id")({
   beforeLoad: requireSiteAccess,
@@ -34,14 +35,33 @@ function BookPage() {
   const nav = useNavigate();
   const [book, setBook] = useState<Book | null>(null);
   const [cached, setCached] = useState<boolean[]>([]);
+  const [translated, setTranslated] = useState<Array<{ translated: boolean; engine?: "google" | "gemini" }>>([]);
   const [progress, setProgress] = useState<{ label: string; done: number; total: number } | null>(null);
   const [english, setEnglish] = useState(false);
   const [settings] = useTranslateSettings();
   const [confirmTranslation, setConfirmTranslation] = useState(false);
   const [ready, setReady] = useState<{ blob: Blob; name: string } | null>(null);
+  const job = useSyncExternalStore(subscribeTranslationJob, getTranslationJobSnapshot, getTranslationJobSnapshot);
 
-  const refreshCache = async (b: Book) => setCached(await Promise.all(b.chapters.map((_, i) => isCached(b, i))));
+  const refreshCache = async (b: Book) => {
+    const [saved, translatedStatus] = await Promise.all([
+      Promise.all(b.chapters.map((_, i) => isCached(b, i))),
+      Promise.all(b.chapters.map((_, i) => getChapterTranslationStatus(b, i))),
+    ]);
+    setCached(saved);
+    setTranslated(translatedStatus);
+  };
   useEffect(() => { getBook(id).then((b) => { if (b) { setBook(b); refreshCache(b); } }); }, [id]);
+  useEffect(() => {
+    if (!book || job?.bookId !== book.id || job.translatedIndexes.length === 0) return;
+    const indexes = job.translatedIndexes;
+    void Promise.all(indexes.map(async (idx) => [idx, await getChapterTranslationStatus(book, idx)] as const))
+      .then((items) => setTranslated((current) => {
+        const next = [...current];
+        items.forEach(([idx, status]) => { next[idx] = status; });
+        return next;
+      }));
+  }, [book, job?.bookId, job?.translatedIndexes]);
   if (!book) return <main className="p-8 text-muted-foreground">Loading… <Link to="/" className="underline">Back</Link></main>;
 
   const fetchAll = async (translate: boolean, selected = getTranslateSettings()) => {
@@ -95,7 +115,7 @@ function BookPage() {
       <section className="mt-6 space-y-3 rounded-lg border bg-card p-4">
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" size="sm" disabled={!!progress} onClick={() => run(async () => { await fetchAll(false); toast.success("All chapters saved for offline reading"); })}><Download /> Save all offline</Button>
-          <Button variant="secondary" size="sm" disabled={!!progress || !settings} onClick={() => setConfirmTranslation(true)}><Languages /> Translate all · {settings ? translationEngineLabel(settings) : "…"}</Button>
+          <Button variant="secondary" size="sm" disabled={!!progress || !settings || (!!job && ["downloading", "translating", "cancelling"].includes(job.stage))} onClick={() => setConfirmTranslation(true)}><Languages /> Translate all · {settings ? translationEngineLabel(settings) : "…"}</Button>
           <TranslateSettings />
           <Button variant="secondary" size="sm" disabled={!!progress} onClick={() => run(async () => { const b = await importBook(book.url); b.lastRead = book.lastRead; b.customTitle = book.customTitle; await saveBook(b); setBook(b); refreshCache(b); toast.success("Contents refreshed"); })}><RefreshCw /> Refresh</Button>
         </div>
@@ -116,17 +136,23 @@ function BookPage() {
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmTranslation(false)}>Cancel</Button>
-            <Button disabled={!settings} onClick={() => { if (!settings) return; const selected = { ...settings }; setConfirmTranslation(false); void run(async () => { await fetchAll(true, selected); toast.success("All chapters translated"); }); }}>Start translation</Button>
+            <Button disabled={!settings} onClick={() => { if (!settings) return; startTranslationJob(book, { ...settings }); setConfirmTranslation(false); toast.success("Translation started — you can read completed chapters while it continues."); }}>Start translation</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <h2 className="mt-6 font-display text-lg font-semibold">Contents</h2>
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-display text-lg font-semibold">Contents</h2>
+        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" /> Gemini translated</span>
+      </div>
       <ol className="mt-2 divide-y rounded-lg border bg-card">
         {book.chapters.map((c, i) => (
           <li key={c.url}>
             <Link to="/read/$id/$idx" params={{ id, idx: String(i) }} className="flex items-center justify-between px-3 py-2 text-sm hover:bg-accent">
-              <span className={book.lastRead === i ? "font-semibold text-primary" : ""}>{c.title}</span>
-              {cached[i] && <CheckCircle2 className="h-4 w-4 text-primary" aria-label="Saved offline" />}
+              <span className={`min-w-0 truncate ${book.lastRead === i ? "font-semibold text-primary" : ""}`}>{c.title}</span>
+              <span className="flex shrink-0 items-center gap-2">
+                {translated[i]?.translated && <span className="text-primary" title={translated[i]?.engine === "gemini" ? "Translated by Gemini" : translated[i]?.engine === "google" ? "Translated by Google Translate" : "Translated"} aria-label={translated[i]?.engine === "gemini" ? "Translated by Gemini" : translated[i]?.engine === "google" ? "Translated by Google Translate" : "Translated"}>{translated[i]?.engine === "gemini" ? <Sparkles className="h-4 w-4" /> : <Languages className="h-4 w-4" />}</span>}
+                {cached[i] && <CheckCircle2 className="h-4 w-4 text-primary" aria-label="Saved offline" />}
+              </span>
             </Link>
           </li>
         ))}

@@ -17,7 +17,7 @@ vi.mock("@/lib/remote.functions", () => ({
 }));
 vi.mock("@/lib/google-translate", () => ({ googleTranslate: state.google }));
 
-import { resetGeminiCooldowns, translateChapters, type Book, type TranslateSettings } from "@/lib/novel";
+import { resetGeminiCooldowns, translateChapters, TranslationCancelledError, type Book, type TranslateSettings } from "@/lib/novel";
 
 const book: Book = { id: "b", url: "https://www.52shuku.net/x.html", title: "B", summary: "", addedAt: 1, chapters: [0, 1, 2].map((n) => ({ title: `第${n + 1}页`, url: `https://www.52shuku.net/x_${n}.html` })) };
 const pages = [0, 1, 2].map((idx) => ({ idx, ch: { title: `第${idx + 1}页`, paragraphs: [`第${idx + 1}页的故事。`] } }));
@@ -48,7 +48,24 @@ describe("Gemini quota saving", () => {
     expect(state.translateText).toHaveBeenCalledTimes(1);
     expect(state.translateText.mock.calls[0]?.[0].data.pages).toBe(true);
     expect([0, 1, 2].map((i) => out.get(i)?.translated)).toEqual([["Story of page 1."], ["Story of page 2."], ["Story of page 3."]]);
-    expect((state.saved.get("ch:b:2:single-page-v2") as { translated: string[] }).translated).toEqual(["Story of page 3."]);
+    expect(out.get(0)?.translationEngine).toBe("gemini");
+    expect((state.saved.get("ch:b:2:single-page-v2") as { translated: string[]; translationEngine: string }).translationEngine).toBe("gemini");
+  });
+
+  it("keeps a finished Gemini batch when stopping before the next batch", async () => {
+    let keepGoing = true;
+    const sixPages = Array.from({ length: 6 }, (_, idx) => ({
+      idx,
+      ch: { title: `Page ${idx + 1}`, paragraphs: [`Page ${idx + 1} source`] },
+    }));
+    const sixPageBook = { ...book, chapters: Array.from({ length: 6 }, (_, idx) => ({ title: `Page ${idx + 1}`, url: `https://example.com/${idx + 1}` })) };
+    state.translateText.mockImplementationOnce(async () => { keepGoing = false; return batchReply(5); });
+
+    await expect(translateChapters(sixPageBook, sixPages, gemini("AIzaA"), undefined, () => keepGoing))
+      .rejects.toBeInstanceOf(TranslationCancelledError);
+
+    expect((state.saved.get("ch:b:4:single-page-v2") as { translated: string[] }).translated).toEqual(["Story of page 5."]);
+    expect(state.saved.has("ch:b:5:single-page-v2")).toBe(false);
   });
 
   it("moves to the next key when one is rate limited", async () => {

@@ -72,7 +72,10 @@ export function startTranslationJob(book: Book, settings: TranslateSettings) {
       else updateJob(id, { stage: "error", error: error instanceof Error ? error.message : "Translation failed." });
     } finally {
       cancelRequestedId = null;
-      if (snapshot?.id === id) running = false;
+      if (snapshot?.id === id) {
+        running = false;
+        publish({ ...snapshot });
+      }
     }
   })();
 }

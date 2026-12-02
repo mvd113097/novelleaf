@@ -291,6 +291,7 @@ export async function translateChapters(book: Book, items: { idx: number; ch: Ch
     if (!fresh.length) continue;
     if (fresh.length === 1) { const p = fresh[0]!; finish(p.idx, await translateChapter(book, p.idx, p.ch, settings)); continue; }
     const work = enqueue(async () => {
+      checkContinue();
       const out = new Map<number, Chapter>();
       const waiting = [];
       for (const p of fresh) { const saved = await get<Chapter>(chapterKey(book, p.idx)); if (saved?.translated?.length) out.set(p.idx, saved); else waiting.push(p); }
@@ -305,8 +306,9 @@ export async function translateChapters(book: Book, items: { idx: number; ch: Ch
             out.set(p.idx, updated);
           }
         }
+        if (!parts) checkContinue();
       }
-      for (const p of waiting) if (!out.has(p.idx)) out.set(p.idx, await translateOneNow(book, p.idx, p.ch, settings));
+      for (const p of waiting) if (!out.has(p.idx)) { checkContinue(); out.set(p.idx, await translateOneNow(book, p.idx, p.ch, settings)); }
       return out;
     });
     for (const p of fresh) track(jobKeyFor(book, p.idx, settings), work.then((m) => m.get(p.idx) as Chapter));

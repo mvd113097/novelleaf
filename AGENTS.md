@@ -37,3 +37,4 @@ use the editor.
 - Keep source-specific chapter footer cleanup in a shared browser-safe helper, applying it on fetch, cache reads and translation; preserve existing offline content rather than invalidating caches.
 - Download raw chapter pages through the shared bounded worker pool (ordered results, per-page retries, partial failures reported); never parallelize translation.
 - Batch Gemini translation in the browser with [[PAGE n]] markers, redoing a batch page by page when markers are missing; rotate keys then models on rate limits, and send safety-blocked text to Google Translate.
+- Keep bulk translation jobs in a root-visible browser manager so they survive route changes; store each chapter's translation engine for accurate library status marks.

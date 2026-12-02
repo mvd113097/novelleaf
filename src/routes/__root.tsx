@@ -15,6 +15,7 @@ import { ReaderPreferencesProvider } from "@/lib/reader-preferences";
 import { requestPersistentStorage } from "@/lib/storage";
 import { Toaster } from "@/components/ui/sonner";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { TranslationJobBanner } from "@/components/TranslationJobBanner";
 
 function NotFoundComponent() {
   return (
@@ -130,6 +131,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <ReaderPreferencesProvider>
+        <TranslationJobBanner />
         <Outlet />
         <Toaster position="top-center" />
       </ReaderPreferencesProvider>
